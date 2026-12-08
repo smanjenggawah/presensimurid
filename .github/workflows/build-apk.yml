@@ -1,0 +1,505 @@
+name: Build APK Presensi Murid SMAN Jenggawah
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Siapkan JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Buat Proyek Android Bersih Otomatis
+        run: |
+          rm -rf presensi_android
+          mkdir -p presensi_android/app/src/main/java/id/sch/smanjenggawah/presensimurid
+          mkdir -p presensi_android/app/src/main/res/xml
+          mkdir -p presensi_android/app/src/main/res/mipmap-mdpi \
+                   presensi_android/app/src/main/res/mipmap-hdpi \
+                   presensi_android/app/src/main/res/mipmap-xhdpi \
+                   presensi_android/app/src/main/res/mipmap-xxhdpi \
+                   presensi_android/app/src/main/res/mipmap-xxxhdpi
+
+          cat << 'EOF' > presensi_android/settings.gradle
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = "Presensi-Murid-SMANJ"
+          include ':app'
+          EOF
+
+          cat << 'EOF' > presensi_android/build.gradle
+          plugins {
+              id 'com.android.application' version '8.5.2' apply false
+          }
+          EOF
+
+          cat << 'EOF' > presensi_android/gradle.properties
+          org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
+          android.useAndroidX=true
+          android.nonTransitiveRClass=true
+          EOF
+
+          cat << 'EOF' > presensi_android/app/build.gradle
+          plugins {
+              id 'com.android.application'
+          }
+
+          android {
+              namespace 'id.sch.smanjenggawah.presensimurid'
+              compileSdk 34
+
+              defaultConfig {
+                  applicationId "id.sch.smanjenggawah.presensimurid"
+                  minSdk 24
+                  targetSdk 34
+                  versionCode 1
+                  versionName "1.0"
+              }
+
+              signingConfigs {
+                  release {
+                      storeFile file("release.jks")
+                      storePassword "smanjenggawah2026"
+                      keyAlias "presensi_smanj"
+                      keyPassword "smanjenggawah2026"
+                  }
+              }
+
+              buildTypes {
+                  release {
+                      minifyEnabled false
+                      signingConfig signingConfigs.release
+                  }
+              }
+
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+
+              lint {
+                  checkReleaseBuilds false
+                  abortOnError false
+              }
+          }
+
+          dependencies {
+              implementation 'androidx.appcompat:appcompat:1.7.0'
+          }
+          EOF
+
+          cat << 'EOF' > presensi_android/app/src/main/res/xml/file_paths.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <paths xmlns:android="http://schemas.android.com/apk/res/android">
+              <cache-path name="camera_cache" path="." />
+              <external-cache-path name="ext_camera_cache" path="." />
+          </paths>
+          EOF
+
+          cat << 'EOF' > presensi_android/app/src/main/AndroidManifest.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+              <uses-permission android:name="android.permission.INTERNET" />
+              <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+              <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+              <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+              <uses-permission android:name="android.permission.CAMERA" />
+
+              <uses-feature android:name="android.hardware.camera" android:required="false" />
+              <uses-feature android:name="android.hardware.location.gps" android:required="false" />
+
+              <queries>
+                  <intent>
+                      <action android:name="android.media.action.IMAGE_CAPTURE" />
+                  </intent>
+              </queries>
+
+              <application
+                  android:allowBackup="true"
+                  android:icon="@mipmap/ic_launcher"
+                  android:roundIcon="@mipmap/ic_launcher_round"
+                  android:label="Presensi Murid SMANJ"
+                  android:supportsRtl="true"
+                  android:theme="@style/Theme.AppCompat.Light.NoActionBar"
+                  android:usesCleartextTraffic="false">
+
+                  <provider
+                      android:name="androidx.core.content.FileProvider"
+                      android:authorities="${applicationId}.fileprovider"
+                      android:exported="false"
+                      android:grantUriPermissions="true">
+                      <meta-data
+                          android:name="android.support.FILE_PROVIDER_PATHS"
+                          android:resource="@xml/file_paths" />
+                  </provider>
+
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:screenOrientation="portrait"
+                      android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+
+          cat << 'EOF' > presensi_android/app/src/main/java/id/sch/smanjenggawah/presensimurid/MainActivity.java
+          package id.sch.smanjenggawah.presensimurid;
+
+          import android.Manifest;
+          import android.annotation.SuppressLint;
+          import android.app.Activity;
+          import android.content.Intent;
+          import android.content.pm.PackageManager;
+          import android.graphics.Color;
+          import android.net.Uri;
+          import android.os.Bundle;
+          import android.provider.MediaStore;
+          import android.view.Gravity;
+          import android.view.View;
+          import android.webkit.CookieManager;
+          import android.webkit.GeolocationPermissions;
+          import android.webkit.PermissionRequest;
+          import android.webkit.ValueCallback;
+          import android.webkit.WebChromeClient;
+          import android.webkit.WebResourceError;
+          import android.webkit.WebResourceRequest;
+          import android.webkit.WebSettings;
+          import android.webkit.WebView;
+          import android.webkit.WebViewClient;
+          import android.widget.Button;
+          import android.widget.FrameLayout;
+          import android.widget.LinearLayout;
+          import android.widget.ProgressBar;
+          import android.widget.TextView;
+          import android.widget.Toast;
+
+          import androidx.activity.OnBackPressedCallback;
+          import androidx.activity.result.ActivityResultLauncher;
+          import androidx.activity.result.contract.ActivityResultContracts;
+          import androidx.appcompat.app.AppCompatActivity;
+          import androidx.core.app.ActivityCompat;
+          import androidx.core.content.ContextCompat;
+          import androidx.core.content.FileProvider;
+
+          import java.io.File;
+          import java.io.IOException;
+          import java.util.ArrayList;
+          import java.util.List;
+
+          public class MainActivity extends AppCompatActivity {
+
+              private static final String PRESENSI_URL = "https://smanjenggawah.github.io/presensimurid/";
+              private static final int REQ_PERMISSIONS = 101;
+
+              private WebView webView;
+              private ProgressBar progressBar;
+              private LinearLayout errorOverlay;
+
+              private ValueCallback<Uri[]> filePathCallback;
+              private Uri cameraPhotoUri;
+              private ActivityResultLauncher<Intent> cameraLauncher;
+
+              @SuppressLint("SetJavaScriptEnabled")
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+
+                  getWindow().setStatusBarColor(Color.parseColor("#0d6efd"));
+
+                  // Launcher untuk menangani hasil foto selfie dari kamera HP
+                  cameraLauncher = registerForActivityResult(
+                          new ActivityResultContracts.StartActivityForResult(),
+                          result -> {
+                              if (filePathCallback == null) return;
+                              Uri[] results = null;
+                              if (result.getResultCode() == Activity.RESULT_OK) {
+                                  if (result.getData() != null && result.getData().getData() != null) {
+                                      results = new Uri[]{result.getData().getData()};
+                                  } else if (cameraPhotoUri != null) {
+                                      results = new Uri[]{cameraPhotoUri};
+                                  }
+                              }
+                              filePathCallback.onReceiveValue(results);
+                              filePathCallback = null;
+                              cameraPhotoUri = null;
+                          }
+                  );
+
+                  FrameLayout root = new FrameLayout(this);
+                  root.setBackgroundColor(Color.parseColor("#f4f6f9"));
+
+                  webView = new WebView(this);
+                  webView.setLayoutParams(new FrameLayout.LayoutParams(
+                          FrameLayout.LayoutParams.MATCH_PARENT,
+                          FrameLayout.LayoutParams.MATCH_PARENT
+                  ));
+
+                  WebSettings settings = webView.getSettings();
+                  settings.setJavaScriptEnabled(true);
+                  settings.setDomStorageEnabled(true);
+                  settings.setDatabaseEnabled(true);
+                  settings.setGeolocationEnabled(true);
+                  settings.setAllowFileAccess(true);
+                  settings.setAllowContentAccess(true);
+                  settings.setMediaPlaybackRequiresUserGesture(false);
+                  settings.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
+                  settings.setLoadWithOverviewMode(true);
+                  settings.setUseWideViewPort(true);
+                  settings.setUserAgentString(settings.getUserAgentString().replace("; wv", ""));
+
+                  CookieManager cookieManager = CookieManager.getInstance();
+                  cookieManager.setAcceptCookie(true);
+                  cookieManager.setAcceptThirdPartyCookies(webView, true);
+
+                  progressBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+                  progressBar.setMax(100);
+                  FrameLayout.LayoutParams pbParams = new FrameLayout.LayoutParams(
+                          FrameLayout.LayoutParams.MATCH_PARENT, 10
+                  );
+                  pbParams.gravity = Gravity.TOP;
+                  progressBar.setLayoutParams(pbParams);
+
+                  errorOverlay = createErrorOverlay();
+                  errorOverlay.setVisibility(View.GONE);
+
+                  webView.setWebViewClient(new WebViewClient() {
+                      @Override
+                      public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                          String url = request.getUrl().toString();
+                          // Buka tautan WhatsApp / telepon di aplikasi eksternal (berguna di Panel Admin)
+                          if (url.startsWith("https://wa.me/") || url.startsWith("whatsapp:") || url.startsWith("tel:")) {
+                              try {
+                                  startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+                              } catch (Exception e) {
+                                  Toast.makeText(MainActivity.this, "Aplikasi tujuan tidak ditemukan.", Toast.LENGTH_SHORT).show();
+                              }
+                              return true;
+                          }
+                          return false;
+                      }
+
+                      @Override
+                      public void onPageFinished(WebView view, String url) {
+                          progressBar.setVisibility(View.GONE);
+                      }
+
+                      @Override
+                      public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                          if (request.isForMainFrame()) {
+                              errorOverlay.setVisibility(View.VISIBLE);
+                          }
+                      }
+                  });
+
+                  webView.setWebChromeClient(new WebChromeClient() {
+                      @Override
+                      public void onProgressChanged(WebView view, int newProgress) {
+                          if (newProgress < 100) {
+                              progressBar.setVisibility(View.VISIBLE);
+                              progressBar.setProgress(newProgress);
+                          } else {
+                              progressBar.setVisibility(View.GONE);
+                          }
+                      }
+
+                      @Override
+                      public void onGeolocationPermissionsShowPrompt(String origin, GeolocationPermissions.Callback callback) {
+                          callback.invoke(origin, true, false);
+                      }
+
+                      @Override
+                      public void onPermissionRequest(PermissionRequest request) {
+                          request.grant(request.getResources());
+                      }
+
+                      @Override
+                      public boolean onShowFileChooser(WebView webView, ValueCallback<Uri[]> callback, FileChooserParams params) {
+                          if (filePathCallback != null) {
+                              filePathCallback.onReceiveValue(null);
+                          }
+                          filePathCallback = callback;
+
+                          if (ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.CAMERA)
+                                  != PackageManager.PERMISSION_GRANTED) {
+                              ActivityCompat.requestPermissions(
+                                      MainActivity.this,
+                                      new String[]{Manifest.permission.CAMERA},
+                                      REQ_PERMISSIONS
+                              );
+                              Toast.makeText(MainActivity.this, "Izinkan akses kamera terlebih dahulu, lalu coba lagi.", Toast.LENGTH_LONG).show();
+                              filePathCallback.onReceiveValue(null);
+                              filePathCallback = null;
+                              return true;
+                          }
+
+                          try {
+                              File photoFile = File.createTempFile("selfie_", ".jpg", getCacheDir());
+                              cameraPhotoUri = FileProvider.getUriForFile(
+                                      MainActivity.this,
+                                      getPackageName() + ".fileprovider",
+                                      photoFile
+                              );
+
+                              Intent cameraIntent = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+                              cameraIntent.putExtra(MediaStore.EXTRA_OUTPUT, cameraPhotoUri);
+                              cameraIntent.putExtra("android.intent.extras.CAMERA_FACING", 1);
+                              cameraIntent.putExtra("android.intent.extras.LENS_FACING_FRONT", 1);
+                              cameraIntent.putExtra("android.intent.extra.USE_FRONT_CAMERA", true);
+                              cameraIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+
+                              cameraLauncher.launch(cameraIntent);
+                              return true;
+                          } catch (IOException | SecurityException e) {
+                              Toast.makeText(MainActivity.this, "Gagal membuka kamera: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+                              filePathCallback.onReceiveValue(null);
+                              filePathCallback = null;
+                              return false;
+                          }
+                      }
+                  });
+
+                  root.addView(webView);
+                  root.addView(progressBar);
+                  root.addView(errorOverlay);
+                  setContentView(root);
+
+                  requestRequiredPermissions();
+
+                  getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+                      @Override
+                      public void handleOnBackPressed() {
+                          if (webView.canGoBack()) {
+                              webView.goBack();
+                          } else {
+                              finish();
+                          }
+                      }
+                  });
+
+                  webView.loadUrl(PRESENSI_URL);
+              }
+
+              private void requestRequiredPermissions() {
+                  String[] perms = new String[]{
+                          Manifest.permission.ACCESS_FINE_LOCATION,
+                          Manifest.permission.ACCESS_COARSE_LOCATION,
+                          Manifest.permission.CAMERA
+                  };
+                  List<String> needed = new ArrayList<>();
+                  for (String p : perms) {
+                      if (ContextCompat.checkSelfPermission(this, p) != PackageManager.PERMISSION_GRANTED) {
+                          needed.add(p);
+                      }
+                  }
+                  if (!needed.isEmpty()) {
+                      ActivityCompat.requestPermissions(this, needed.toArray(new String[0]), REQ_PERMISSIONS);
+                  }
+              }
+
+              private LinearLayout createErrorOverlay() {
+                  LinearLayout layout = new LinearLayout(this);
+                  layout.setOrientation(LinearLayout.VERTICAL);
+                  layout.setGravity(Gravity.CENTER);
+                  layout.setBackgroundColor(Color.parseColor("#0f172a"));
+                  layout.setPadding(64, 64, 64, 64);
+
+                  TextView title = new TextView(this);
+                  title.setText("Koneksi Internet Terputus");
+                  title.setTextColor(Color.WHITE);
+                  title.setTextSize(20);
+                  title.setGravity(Gravity.CENTER);
+
+                  TextView desc = new TextView(this);
+                  desc.setText("Pastikan data seluler atau WiFi aktif, lalu tekan tombol Muat Ulang.");
+                  desc.setTextColor(Color.parseColor("#cbd5e1"));
+                  desc.setTextSize(14);
+                  desc.setGravity(Gravity.CENTER);
+                  desc.setPadding(0, 20, 0, 40);
+
+                  Button btnRetry = new Button(this);
+                  btnRetry.setText("Muat Ulang Presensi");
+                  btnRetry.setBackgroundColor(Color.parseColor("#0d6efd"));
+                  btnRetry.setTextColor(Color.WHITE);
+                  btnRetry.setPadding(48, 24, 48, 24);
+                  btnRetry.setOnClickListener(v -> {
+                      errorOverlay.setVisibility(View.GONE);
+                      webView.loadUrl(PRESENSI_URL);
+                  });
+
+                  layout.addView(title);
+                  layout.addView(desc);
+                  layout.addView(btnRetry);
+                  return layout;
+              }
+          }
+          EOF
+
+      - name: Unduh & Pasang Logo SMAN Jenggawah
+        run: |
+          if ! command -v convert >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y imagemagick
+          fi
+          curl -L -f "https://smanjenggawah.github.io/presensimurid/icon.png" -o /tmp/icon_raw \
+            || convert -size 192x192 xc:#0d6efd PNG32:/tmp/icon_raw
+          convert /tmp/icon_raw -resize 192x192 -background none -gravity center -extent 192x192 PNG32:/tmp/icon.png
+          for dir in mipmap-mdpi mipmap-hdpi mipmap-xhdpi mipmap-xxhdpi mipmap-xxxhdpi; do
+            cp /tmp/icon.png "presensi_android/app/src/main/res/$dir/ic_launcher.png"
+            cp /tmp/icon.png "presensi_android/app/src/main/res/$dir/ic_launcher_round.png"
+          done
+
+      - name: Buat Signing Keystore Otomatis
+        run: |
+          rm -f presensi_android/app/release.jks
+          keytool -genkey -v \
+            -keystore presensi_android/app/release.jks \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -alias presensi_smanj \
+            -storepass smanjenggawah2026 \
+            -keypass smanjenggawah2026 \
+            -dname "CN=SMAN Jenggawah, OU=Presensi, O=SMAN Jenggawah, L=Jember, S=Jawa Timur, C=ID"
+
+      - name: Setujui Lisensi Android SDK
+        run: |
+          if [ -n "$ANDROID_HOME" ] && [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
+          fi
+
+      - name: Siapkan Gradle 8.7
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Build File APK Release
+        working-directory: presensi_android
+        run: gradle assembleRelease --no-daemon
+
+      - name: Unggah Hasil APK (Siap Unduh)
+        uses: actions/upload-artifact@v4
+        with:
+          name: Presensi-Murid-SMANJ-APK
+          path: presensi_android/app/build/outputs/apk/release/app-release.apk
