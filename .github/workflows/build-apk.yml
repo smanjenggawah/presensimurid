@@ -1,4 +1,4 @@
-name: Build APK Presensi Murid SMAN Jenggawah
+name: Build APK Presensi Murid SMANJAH
 
 on:
   push:
@@ -20,7 +20,6 @@ jobs:
         run: |
           rm -rf presensi_android
           mkdir -p presensi_android/app/src/main/java/id/sch/smanjenggawah/presensimurid
-          mkdir -p presensi_android/app/src/main/res/xml
           mkdir -p presensi_android/app/src/main/res/mipmap-mdpi \
                    presensi_android/app/src/main/res/mipmap-hdpi \
                    presensi_android/app/src/main/res/mipmap-xhdpi \
@@ -42,7 +41,7 @@ jobs:
                   mavenCentral()
               }
           }
-          rootProject.name = "Presensi-Murid-SMANJ"
+          rootProject.name = "Presensi-Murid-SMANJAH"
           include ':app'
           EOF
 
@@ -71,15 +70,15 @@ jobs:
                   applicationId "id.sch.smanjenggawah.presensimurid"
                   minSdk 24
                   targetSdk 34
-                  versionCode 1
-                  versionName "1.0"
+                  versionCode 2
+                  versionName "2.0"
               }
 
               signingConfigs {
                   release {
                       storeFile file("release.jks")
                       storePassword "smanjenggawah2026"
-                      keyAlias "presensi_smanj"
+                      keyAlias "presensi_smanjah"
                       keyPassword "smanjenggawah2026"
                   }
               }
@@ -108,14 +107,6 @@ jobs:
           }
           EOF
 
-          cat << 'EOF' > presensi_android/app/src/main/res/xml/file_paths.xml
-          <?xml version="1.0" encoding="utf-8"?>
-          <paths xmlns:android="http://schemas.android.com/apk/res/android">
-              <cache-path name="camera_cache" path="." />
-              <external-cache-path name="ext_camera_cache" path="." />
-          </paths>
-          EOF
-
           cat << 'EOF' > presensi_android/app/src/main/AndroidManifest.xml
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
@@ -124,35 +115,17 @@ jobs:
               <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
               <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
               <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
-              <uses-permission android:name="android.permission.CAMERA" />
 
-              <uses-feature android:name="android.hardware.camera" android:required="false" />
               <uses-feature android:name="android.hardware.location.gps" android:required="false" />
 
-              <queries>
-                  <intent>
-                      <action android:name="android.media.action.IMAGE_CAPTURE" />
-                  </intent>
-              </queries>
-
               <application
-                  android:allowBackup="true"
+                  android:allowBackup="false"
                   android:icon="@mipmap/ic_launcher"
                   android:roundIcon="@mipmap/ic_launcher_round"
-                  android:label="Presensi Murid SMANJ"
+                  android:label="Presensi Murid SMANJAH"
                   android:supportsRtl="true"
                   android:theme="@style/Theme.AppCompat.Light.NoActionBar"
                   android:usesCleartextTraffic="false">
-
-                  <provider
-                      android:name="androidx.core.content.FileProvider"
-                      android:authorities="${applicationId}.fileprovider"
-                      android:exported="false"
-                      android:grantUriPermissions="true">
-                      <meta-data
-                          android:name="android.support.FILE_PROVIDER_PATHS"
-                          android:resource="@xml/file_paths" />
-                  </provider>
 
                   <activity
                       android:name=".MainActivity"
@@ -173,19 +146,23 @@ jobs:
 
           import android.Manifest;
           import android.annotation.SuppressLint;
-          import android.app.Activity;
+          import android.content.Context;
           import android.content.Intent;
           import android.content.pm.PackageManager;
           import android.graphics.Color;
+          import android.location.Location;
+          import android.location.LocationListener;
+          import android.location.LocationManager;
           import android.net.Uri;
+          import android.os.Build;
           import android.os.Bundle;
-          import android.provider.MediaStore;
+          import android.os.SystemClock;
+          import android.provider.Settings;
           import android.view.Gravity;
           import android.view.View;
           import android.webkit.CookieManager;
           import android.webkit.GeolocationPermissions;
-          import android.webkit.PermissionRequest;
-          import android.webkit.ValueCallback;
+          import android.webkit.JavascriptInterface;
           import android.webkit.WebChromeClient;
           import android.webkit.WebResourceError;
           import android.webkit.WebResourceRequest;
@@ -200,15 +177,13 @@ jobs:
           import android.widget.Toast;
 
           import androidx.activity.OnBackPressedCallback;
-          import androidx.activity.result.ActivityResultLauncher;
-          import androidx.activity.result.contract.ActivityResultContracts;
+          import androidx.annotation.NonNull;
           import androidx.appcompat.app.AppCompatActivity;
           import androidx.core.app.ActivityCompat;
           import androidx.core.content.ContextCompat;
-          import androidx.core.content.FileProvider;
 
-          import java.io.File;
-          import java.io.IOException;
+          import org.json.JSONObject;
+
           import java.util.ArrayList;
           import java.util.List;
 
@@ -216,39 +191,41 @@ jobs:
 
               private static final String PRESENSI_URL = "https://smanjenggawah.github.io/presensimurid/";
               private static final int REQ_PERMISSIONS = 101;
+              private static final long MAX_LOCATION_AGE_MS = 90000L;
+              private static final long MOCK_HOLD_MS = 15000L;
 
               private WebView webView;
               private ProgressBar progressBar;
               private LinearLayout errorOverlay;
 
-              private ValueCallback<Uri[]> filePathCallback;
-              private Uri cameraPhotoUri;
-              private ActivityResultLauncher<Intent> cameraLauncher;
+              private LocationManager locationManager;
+              private volatile Location latestLocation;
+              private volatile long lastMockElapsedMs = 0L;
+              private boolean isListeningLocation = false;
 
-              @SuppressLint("SetJavaScriptEnabled")
+              private final LocationListener locationListener = new LocationListener() {
+                  @Override
+                  public void onLocationChanged(@NonNull Location location) {
+                      handleIncomingLocation(location);
+                  }
+
+                  @Override
+                  public void onStatusChanged(String provider, int status, Bundle extras) {}
+
+                  @Override
+                  public void onProviderEnabled(@NonNull String provider) {}
+
+                  @Override
+                  public void onProviderDisabled(@NonNull String provider) {}
+              };
+
+              @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
               @Override
               protected void onCreate(Bundle savedInstanceState) {
                   super.onCreate(savedInstanceState);
 
                   getWindow().setStatusBarColor(Color.parseColor("#0d6efd"));
-
-                  cameraLauncher = registerForActivityResult(
-                          new ActivityResultContracts.StartActivityForResult(),
-                          result -> {
-                              if (filePathCallback == null) return;
-                              Uri[] results = null;
-                              if (result.getResultCode() == Activity.RESULT_OK) {
-                                  if (result.getData() != null && result.getData().getData() != null) {
-                                      results = new Uri[]{result.getData().getData()};
-                                  } else if (cameraPhotoUri != null) {
-                                      results = new Uri[]{cameraPhotoUri};
-                                  }
-                              }
-                              filePathCallback.onReceiveValue(results);
-                              filePathCallback = null;
-                              cameraPhotoUri = null;
-                          }
-                  );
+                  locationManager = (LocationManager) getSystemService(Context.LOCATION_SERVICE);
 
                   FrameLayout root = new FrameLayout(this);
                   root.setBackgroundColor(Color.parseColor("#f4f6f9"));
@@ -264,17 +241,17 @@ jobs:
                   settings.setDomStorageEnabled(true);
                   settings.setDatabaseEnabled(true);
                   settings.setGeolocationEnabled(true);
-                  settings.setAllowFileAccess(true);
-                  settings.setAllowContentAccess(true);
-                  settings.setMediaPlaybackRequiresUserGesture(false);
                   settings.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
                   settings.setLoadWithOverviewMode(true);
                   settings.setUseWideViewPort(true);
-                  settings.setUserAgentString(settings.getUserAgentString().replace("; wv", ""));
+                  String cleanUa = settings.getUserAgentString().replace("; wv", "");
+                  settings.setUserAgentString(cleanUa + " SMANJAH_APK/2.0");
 
                   CookieManager cookieManager = CookieManager.getInstance();
                   cookieManager.setAcceptCookie(true);
                   cookieManager.setAcceptThirdPartyCookies(webView, true);
+
+                  webView.addJavascriptInterface(new AndroidBridge(), "AndroidBridge");
 
                   progressBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
                   progressBar.setMax(100);
@@ -330,56 +307,6 @@ jobs:
                       public void onGeolocationPermissionsShowPrompt(String origin, GeolocationPermissions.Callback callback) {
                           callback.invoke(origin, true, false);
                       }
-
-                      @Override
-                      public void onPermissionRequest(PermissionRequest request) {
-                          request.grant(request.getResources());
-                      }
-
-                      @Override
-                      public boolean onShowFileChooser(WebView webView, ValueCallback<Uri[]> callback, FileChooserParams params) {
-                          if (filePathCallback != null) {
-                              filePathCallback.onReceiveValue(null);
-                          }
-                          filePathCallback = callback;
-
-                          if (ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.CAMERA)
-                                  != PackageManager.PERMISSION_GRANTED) {
-                              ActivityCompat.requestPermissions(
-                                      MainActivity.this,
-                                      new String[]{Manifest.permission.CAMERA},
-                                      REQ_PERMISSIONS
-                              );
-                              Toast.makeText(MainActivity.this, "Izinkan akses kamera terlebih dahulu, lalu coba lagi.", Toast.LENGTH_LONG).show();
-                              filePathCallback.onReceiveValue(null);
-                              filePathCallback = null;
-                              return true;
-                          }
-
-                          try {
-                              File photoFile = File.createTempFile("selfie_", ".jpg", getCacheDir());
-                              cameraPhotoUri = FileProvider.getUriForFile(
-                                      MainActivity.this,
-                                      getPackageName() + ".fileprovider",
-                                      photoFile
-                              );
-
-                              Intent cameraIntent = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
-                              cameraIntent.putExtra(MediaStore.EXTRA_OUTPUT, cameraPhotoUri);
-                              cameraIntent.putExtra("android.intent.extras.CAMERA_FACING", 1);
-                              cameraIntent.putExtra("android.intent.extras.LENS_FACING_FRONT", 1);
-                              cameraIntent.putExtra("android.intent.extra.USE_FRONT_CAMERA", true);
-                              cameraIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
-
-                              cameraLauncher.launch(cameraIntent);
-                              return true;
-                          } catch (IOException | SecurityException e) {
-                              Toast.makeText(MainActivity.this, "Gagal membuka kamera: " + e.getMessage(), Toast.LENGTH_SHORT).show();
-                              filePathCallback.onReceiveValue(null);
-                              filePathCallback = null;
-                              return false;
-                          }
-                      }
                   });
 
                   root.addView(webView);
@@ -403,11 +330,17 @@ jobs:
                   webView.loadUrl(PRESENSI_URL);
               }
 
+              private boolean hasLocationPermission() {
+                  return ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION)
+                          == PackageManager.PERMISSION_GRANTED
+                          || ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION)
+                          == PackageManager.PERMISSION_GRANTED;
+              }
+
               private void requestRequiredPermissions() {
                   String[] perms = new String[]{
                           Manifest.permission.ACCESS_FINE_LOCATION,
-                          Manifest.permission.ACCESS_COARSE_LOCATION,
-                          Manifest.permission.CAMERA
+                          Manifest.permission.ACCESS_COARSE_LOCATION
                   };
                   List<String> needed = new ArrayList<>();
                   for (String p : perms) {
@@ -417,6 +350,200 @@ jobs:
                   }
                   if (!needed.isEmpty()) {
                       ActivityCompat.requestPermissions(this, needed.toArray(new String[0]), REQ_PERMISSIONS);
+                  } else {
+                      startLocationUpdates();
+                  }
+              }
+
+              @Override
+              public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions, @NonNull int[] grantResults) {
+                  super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+                  if (requestCode == REQ_PERMISSIONS && hasLocationPermission()) {
+                      startLocationUpdates();
+                  }
+              }
+
+              @SuppressWarnings("deprecation")
+              private boolean isLocationMock(Location loc) {
+                  if (loc == null) return false;
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                      return loc.isMock();
+                  }
+                  return loc.isFromMockProvider();
+              }
+
+              private long getLocationAgeMs(Location loc) {
+                  if (loc == null) return Long.MAX_VALUE;
+                  long diffNs = SystemClock.elapsedRealtimeNanos() - loc.getElapsedRealtimeNanos();
+                  return Math.max(0L, diffNs / 1_000_000L);
+              }
+
+              private void handleIncomingLocation(Location loc) {
+                  if (loc == null) return;
+                  if (isLocationMock(loc)) {
+                      lastMockElapsedMs = SystemClock.elapsedRealtime();
+                      latestLocation = loc;
+                      return;
+                  }
+                  if (latestLocation == null) {
+                      latestLocation = loc;
+                      return;
+                  }
+                  long existingAge = getLocationAgeMs(latestLocation);
+                  boolean incomingGps = LocationManager.GPS_PROVIDER.equals(loc.getProvider());
+                  boolean betterAccuracy = loc.getAccuracy() <= latestLocation.getAccuracy() + 10f;
+                  if (existingAge > 10000L || incomingGps || betterAccuracy) {
+                      latestLocation = loc;
+                  }
+              }
+
+              @SuppressLint("MissingPermission")
+              private void startLocationUpdates() {
+                  if (locationManager == null || !hasLocationPermission()) return;
+                  try {
+                      if (isListeningLocation) {
+                          locationManager.removeUpdates(locationListener);
+                          isListeningLocation = false;
+                      }
+
+                      // Cek lokasi terakhir hanya jika masih segar (< 60 detik) atau terdeteksi Mock
+                      String[] providers = new String[]{LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER};
+                      for (String provider : providers) {
+                          try {
+                              if (locationManager.isProviderEnabled(provider)) {
+                                  Location last = locationManager.getLastKnownLocation(provider);
+                                  if (last != null) {
+                                      if (isLocationMock(last) && getLocationAgeMs(last) <= MAX_LOCATION_AGE_MS) {
+                                          lastMockElapsedMs = SystemClock.elapsedRealtime();
+                                          latestLocation = last;
+                                      } else if (getLocationAgeMs(last) <= 60000L) {
+                                          handleIncomingLocation(last);
+                                      }
+                                  }
+                                  locationManager.requestLocationUpdates(provider, 2000L, 1f, locationListener);
+                                  isListeningLocation = true;
+                              }
+                          } catch (Exception ignored) {}
+                      }
+                  } catch (Exception ignored) {}
+              }
+
+              private void stopLocationUpdates() {
+                  if (locationManager != null && isListeningLocation) {
+                      try {
+                          locationManager.removeUpdates(locationListener);
+                      } catch (Exception ignored) {}
+                      isListeningLocation = false;
+                  }
+              }
+
+              @Override
+              protected void onResume() {
+                  super.onResume();
+                  if (hasLocationPermission()) {
+                      startLocationUpdates();
+                  }
+              }
+
+              @Override
+              protected void onPause() {
+                  super.onPause();
+                  stopLocationUpdates();
+              }
+
+              public class AndroidBridge {
+                  @JavascriptInterface
+                  @SuppressLint("HardwareIds")
+                  public String getDeviceId() {
+                      try {
+                          String aid = Settings.Secure.getString(getContentResolver(), Settings.Secure.ANDROID_ID);
+                          if (aid != null && !aid.trim().isEmpty()) {
+                              return "APK-" + aid.trim().toUpperCase();
+                          }
+                      } catch (Exception ignored) {}
+                      return "";
+                  }
+
+                  @JavascriptInterface
+                  public String getAppVersion() {
+                      return "2.0";
+                  }
+
+                  @JavascriptInterface
+                  public void refreshLocation() {
+                      runOnUiThread(() -> {
+                          if (!hasLocationPermission()) {
+                              requestRequiredPermissions();
+                          } else {
+                              startLocationUpdates();
+                          }
+                      });
+                  }
+
+                  @JavascriptInterface
+                  public String getLocationJson() {
+                      JSONObject obj = new JSONObject();
+                      try {
+                          boolean hasPerm = hasLocationPermission();
+                          boolean gpsEnabled = locationManager != null
+                                  && (locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)
+                                  || locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER));
+                          obj.put("hasPermission", hasPerm);
+                          obj.put("gpsEnabled", gpsEnabled);
+
+                          long nowElapsed = SystemClock.elapsedRealtime();
+                          boolean recentMock = (lastMockElapsedMs > 0L) && ((nowElapsed - lastMockElapsedMs) < MOCK_HOLD_MS);
+
+                          if (!hasPerm) {
+                              obj.put("ok", false);
+                              obj.put("isMock", false);
+                              obj.put("error", "Izin lokasi GPS belum diberikan.");
+                              return obj.toString();
+                          }
+                          if (!gpsEnabled) {
+                              obj.put("ok", false);
+                              obj.put("isMock", false);
+                              obj.put("error", "GPS HP belum aktif. Nyalakan Lokasi/GPS di pengaturan HP.");
+                              return obj.toString();
+                          }
+
+                          Location loc = latestLocation;
+                          if (recentMock || isLocationMock(loc)) {
+                              obj.put("ok", true);
+                              obj.put("isMock", true);
+                              obj.put("lat", loc != null ? loc.getLatitude() : 0);
+                              obj.put("lng", loc != null ? loc.getLongitude() : 0);
+                              obj.put("accuracy", loc != null ? Math.round(loc.getAccuracy()) : 0);
+                              obj.put("error", "Terdeteksi aplikasi Lokasi Palsu (Fake GPS).");
+                              return obj.toString();
+                          }
+
+                          if (loc == null) {
+                              obj.put("ok", false);
+                              obj.put("isMock", false);
+                              obj.put("error", "Mencari sinyal GPS terbaru...");
+                              return obj.toString();
+                          }
+
+                          long ageMs = getLocationAgeMs(loc);
+                          if (ageMs > MAX_LOCATION_AGE_MS) {
+                              obj.put("ok", false);
+                              obj.put("isMock", false);
+                              obj.put("error", "Memperbarui koordinat GPS terbaru...");
+                              return obj.toString();
+                          }
+
+                          obj.put("ok", true);
+                          obj.put("isMock", false);
+                          obj.put("lat", loc.getLatitude());
+                          obj.put("lng", loc.getLongitude());
+                          obj.put("accuracy", Math.round(loc.getAccuracy()));
+                          obj.put("provider", loc.getProvider() != null ? loc.getProvider() : "gps");
+                          obj.put("ageMs", ageMs);
+                      } catch (Exception e) {
+                          return "{\"ok\":false,\"isMock\":false,\"error\":\"Gagal membaca GPS.\"}";
+                      }
+                      return obj.toString();
                   }
               }
 
@@ -464,6 +591,7 @@ jobs:
             sudo apt-get update && sudo apt-get install -y imagemagick
           fi
           curl -L -f "https://smanjenggawah.github.io/presensimurid/icon.png" -o /tmp/icon_raw \
+            || curl -L -f "https://lh3.googleusercontent.com/d/13EOEPubFsfxksR6Oc3hVyt5H8k9Sq-fP" -o /tmp/icon_raw \
             || convert -size 192x192 xc:#0d6efd PNG32:/tmp/icon_raw
           convert /tmp/icon_raw -resize 192x192 -background none -gravity center -extent 192x192 PNG32:/tmp/icon.png
           for dir in mipmap-mdpi mipmap-hdpi mipmap-xhdpi mipmap-xxhdpi mipmap-xxxhdpi; do
@@ -477,7 +605,7 @@ jobs:
           keytool -genkey -v \
             -keystore presensi_android/app/release.jks \
             -keyalg RSA -keysize 2048 -validity 10000 \
-            -alias presensi_smanj \
+            -alias presensi_smanjah \
             -storepass smanjenggawah2026 \
             -keypass smanjenggawah2026 \
             -dname "CN=SMAN Jenggawah, OU=Presensi, O=SMAN Jenggawah, L=Jember, S=Jawa Timur, C=ID"
@@ -500,5 +628,5 @@ jobs:
       - name: Unggah Hasil APK (Siap Unduh)
         uses: actions/upload-artifact@v4
         with:
-          name: Presensi-Murid-SMANJ-APK
+          name: Presensi-Murid-SMANJAH-APK
           path: presensi_android/app/build/outputs/apk/release/app-release.apk
