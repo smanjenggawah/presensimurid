@@ -110,14 +110,14 @@ jobs:
 
           cat << 'EOF' > presensi_android/app/src/main/res/xml/file_paths.xml
           <?xml version="1.0" encoding="utf-8"?>
-          <paths xmlns:android="[http://schemas.android.com/apk/res/android](http://schemas.android.com/apk/res/android)">
+          <paths xmlns:android="http://schemas.android.com/apk/res/android">
               <cache-path name="surat_cache" path="." />
           </paths>
           EOF
 
           cat << 'EOF' > presensi_android/app/src/main/AndroidManifest.xml
           <?xml version="1.0" encoding="utf-8"?>
-          <manifest xmlns:android="[http://schemas.android.com/apk/res/android](http://schemas.android.com/apk/res/android)">
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
               <uses-permission android:name="android.permission.INTERNET" />
               <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
@@ -158,6 +158,15 @@ jobs:
               </application>
           </manifest>
           EOF
+
+          # Pengaman: pastikan namespace XML tetap memakai http:// (tidak terubah menjadi https:// saat copy-paste)
+          sed -i 's|https://schemas\.android\.com/apk/res/android|ht''tp://schemas.android.com/apk/res/android|g' \
+            presensi_android/app/src/main/AndroidManifest.xml \
+            presensi_android/app/src/main/res/xml/file_paths.xml
+
+          # Validasi cepat sebelum kompilasi
+          head -n 3 presensi_android/app/src/main/AndroidManifest.xml
+          head -n 3 presensi_android/app/src/main/res/xml/file_paths.xml
 
           cat << 'EOF' > presensi_android/app/src/main/java/id/sch/smanjenggawah/presensimurid/MainActivity.java
           package id.sch.smanjenggawah.presensimurid;
@@ -214,7 +223,7 @@ jobs:
 
           public class MainActivity extends AppCompatActivity {
 
-              private static final String PRESENSI_URL = "[https://smanjenggawah.github.io/presensimurid/](https://smanjenggawah.github.io/presensimurid/)";
+              private static final String PRESENSI_URL = "https://smanjenggawah.github.io/presensimurid/";
               private static final int REQ_PERMISSIONS = 101;
               private static final long MAX_LOCATION_AGE_MS = 90000L;
               private static final long MOCK_HOLD_MS = 15000L;
@@ -315,7 +324,7 @@ jobs:
                       @Override
                       public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                           String url = request.getUrl().toString();
-                          if (url.startsWith("[https://wa.me/](https://wa.me/)") || url.startsWith("whatsapp:") || url.startsWith("tel:")) {
+                          if (url.startsWith("https://wa.me/") || url.startsWith("whatsapp:") || url.startsWith("tel:")) {
                               try {
                                   startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
                               } catch (Exception e) {
@@ -680,8 +689,8 @@ jobs:
           if ! command -v convert >/dev/null 2>&1; then
             sudo apt-get update && sudo apt-get install -y imagemagick
           fi
-          curl -L -f "[https://smanjenggawah.github.io/presensimurid/icon.png](https://smanjenggawah.github.io/presensimurid/icon.png)" -o /tmp/icon_raw \
-            || curl -L -f "[https://lh3.googleusercontent.com/d/13EOEPubFsfxksR6Oc3hVyt5H8k9Sq-fP](https://lh3.googleusercontent.com/d/13EOEPubFsfxksR6Oc3hVyt5H8k9Sq-fP)" -o /tmp/icon_raw \
+          curl -L -f "https://smanjenggawah.github.io/presensimurid/icon.png" -o /tmp/icon_raw \
+            || curl -L -f "https://lh3.googleusercontent.com/d/13EOEPubFsfxksR6Oc3hVyt5H8k9Sq-fP" -o /tmp/icon_raw \
             || convert -size 192x192 xc:#0d6efd PNG32:/tmp/icon_raw
           convert /tmp/icon_raw -resize 192x192 -background none -gravity center -extent 192x192 PNG32:/tmp/icon.png
           for dir in mipmap-mdpi mipmap-hdpi mipmap-xhdpi mipmap-xxhdpi mipmap-xxxhdpi; do
