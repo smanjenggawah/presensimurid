@@ -20,6 +20,7 @@ jobs:
         run: |
           rm -rf presensi_android
           mkdir -p presensi_android/app/src/main/java/id/sch/smanjenggawah/presensimurid
+          mkdir -p presensi_android/app/src/main/res/xml
           mkdir -p presensi_android/app/src/main/res/mipmap-mdpi \
                    presensi_android/app/src/main/res/mipmap-hdpi \
                    presensi_android/app/src/main/res/mipmap-xhdpi \
@@ -70,8 +71,8 @@ jobs:
                   applicationId "id.sch.smanjenggawah.presensimurid"
                   minSdk 24
                   targetSdk 34
-                  versionCode 2
-                  versionName "2.0"
+                  versionCode 3
+                  versionName "2.1"
               }
 
               signingConfigs {
@@ -107,9 +108,16 @@ jobs:
           }
           EOF
 
+          cat << 'EOF' > presensi_android/app/src/main/res/xml/file_paths.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <paths xmlns:android="[http://schemas.android.com/apk/res/android](http://schemas.android.com/apk/res/android)">
+              <cache-path name="surat_cache" path="." />
+          </paths>
+          EOF
+
           cat << 'EOF' > presensi_android/app/src/main/AndroidManifest.xml
           <?xml version="1.0" encoding="utf-8"?>
-          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+          <manifest xmlns:android="[http://schemas.android.com/apk/res/android](http://schemas.android.com/apk/res/android)">
 
               <uses-permission android:name="android.permission.INTERNET" />
               <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
@@ -126,6 +134,16 @@ jobs:
                   android:supportsRtl="true"
                   android:theme="@style/Theme.AppCompat.Light.NoActionBar"
                   android:usesCleartextTraffic="false">
+
+                  <provider
+                      android:name="androidx.core.content.FileProvider"
+                      android:authorities="${applicationId}.fileprovider"
+                      android:exported="false"
+                      android:grantUriPermissions="true">
+                      <meta-data
+                          android:name="android.support.FILE_PROVIDER_PATHS"
+                          android:resource="@xml/file_paths" />
+                  </provider>
 
                   <activity
                       android:name=".MainActivity"
@@ -146,6 +164,7 @@ jobs:
 
           import android.Manifest;
           import android.annotation.SuppressLint;
+          import android.app.Activity;
           import android.content.Context;
           import android.content.Intent;
           import android.content.pm.PackageManager;
@@ -157,12 +176,14 @@ jobs:
           import android.os.Build;
           import android.os.Bundle;
           import android.os.SystemClock;
+          import android.provider.MediaStore;
           import android.provider.Settings;
           import android.view.Gravity;
           import android.view.View;
           import android.webkit.CookieManager;
           import android.webkit.GeolocationPermissions;
           import android.webkit.JavascriptInterface;
+          import android.webkit.ValueCallback;
           import android.webkit.WebChromeClient;
           import android.webkit.WebResourceError;
           import android.webkit.WebResourceRequest;
@@ -177,19 +198,23 @@ jobs:
           import android.widget.Toast;
 
           import androidx.activity.OnBackPressedCallback;
+          import androidx.activity.result.ActivityResultLauncher;
+          import androidx.activity.result.contract.ActivityResultContracts;
           import androidx.annotation.NonNull;
           import androidx.appcompat.app.AppCompatActivity;
           import androidx.core.app.ActivityCompat;
           import androidx.core.content.ContextCompat;
+          import androidx.core.content.FileProvider;
 
           import org.json.JSONObject;
 
+          import java.io.File;
           import java.util.ArrayList;
           import java.util.List;
 
           public class MainActivity extends AppCompatActivity {
 
-              private static final String PRESENSI_URL = "https://smanjenggawah.github.io/presensimurid/";
+              private static final String PRESENSI_URL = "[https://smanjenggawah.github.io/presensimurid/](https://smanjenggawah.github.io/presensimurid/)";
               private static final int REQ_PERMISSIONS = 101;
               private static final long MAX_LOCATION_AGE_MS = 90000L;
               private static final long MOCK_HOLD_MS = 15000L;
@@ -202,6 +227,26 @@ jobs:
               private volatile Location latestLocation;
               private volatile long lastMockElapsedMs = 0L;
               private boolean isListeningLocation = false;
+
+              private ValueCallback<Uri[]> filePathCallback;
+              private Uri cameraPhotoUri;
+
+              private final ActivityResultLauncher<Intent> fileChooserLauncher =
+                      registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), result -> {
+                          if (filePathCallback == null) return;
+                          Uri[] results = null;
+                          if (result.getResultCode() == Activity.RESULT_OK) {
+                              Intent data = result.getData();
+                              if (data != null && data.getData() != null) {
+                                  results = new Uri[]{data.getData()};
+                              } else if (cameraPhotoUri != null) {
+                                  results = new Uri[]{cameraPhotoUri};
+                              }
+                          }
+                          filePathCallback.onReceiveValue(results);
+                          filePathCallback = null;
+                          cameraPhotoUri = null;
+                      });
 
               private final LocationListener locationListener = new LocationListener() {
                   @Override
@@ -241,11 +286,13 @@ jobs:
                   settings.setDomStorageEnabled(true);
                   settings.setDatabaseEnabled(true);
                   settings.setGeolocationEnabled(true);
+                  settings.setAllowFileAccess(true);
+                  settings.setAllowContentAccess(true);
                   settings.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
                   settings.setLoadWithOverviewMode(true);
                   settings.setUseWideViewPort(true);
                   String cleanUa = settings.getUserAgentString().replace("; wv", "");
-                  settings.setUserAgentString(cleanUa + " SMANJAH_APK/2.0");
+                  settings.setUserAgentString(cleanUa + " SMANJAH_APK/2.1");
 
                   CookieManager cookieManager = CookieManager.getInstance();
                   cookieManager.setAcceptCookie(true);
@@ -268,7 +315,7 @@ jobs:
                       @Override
                       public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                           String url = request.getUrl().toString();
-                          if (url.startsWith("https://wa.me/") || url.startsWith("whatsapp:") || url.startsWith("tel:")) {
+                          if (url.startsWith("[https://wa.me/](https://wa.me/)") || url.startsWith("whatsapp:") || url.startsWith("tel:")) {
                               try {
                                   startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
                               } catch (Exception e) {
@@ -306,6 +353,50 @@ jobs:
                       @Override
                       public void onGeolocationPermissionsShowPrompt(String origin, GeolocationPermissions.Callback callback) {
                           callback.invoke(origin, true, false);
+                      }
+
+                      @Override
+                      public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> filePathCb, FileChooserParams params) {
+                          if (filePathCallback != null) {
+                              filePathCallback.onReceiveValue(null);
+                          }
+                          filePathCallback = filePathCb;
+                          cameraPhotoUri = null;
+
+                          Intent galleryIntent = new Intent(Intent.ACTION_GET_CONTENT);
+                          galleryIntent.addCategory(Intent.CATEGORY_OPENABLE);
+                          galleryIntent.setType("image/*");
+
+                          List<Intent> extraIntents = new ArrayList<>();
+                          try {
+                              File photoFile = File.createTempFile("surat_", ".jpg", getCacheDir());
+                              cameraPhotoUri = FileProvider.getUriForFile(
+                                      MainActivity.this,
+                                      getPackageName() + ".fileprovider",
+                                      photoFile
+                              );
+                              Intent cameraIntent = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+                              cameraIntent.putExtra(MediaStore.EXTRA_OUTPUT, cameraPhotoUri);
+                              cameraIntent.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                              extraIntents.add(cameraIntent);
+                          } catch (Exception ignored) {
+                              cameraPhotoUri = null;
+                          }
+
+                          Intent chooser = Intent.createChooser(galleryIntent, "Pilih atau Foto Surat Izin / Dokter");
+                          if (!extraIntents.isEmpty()) {
+                              chooser.putExtra(Intent.EXTRA_INITIAL_INTENTS, extraIntents.toArray(new Intent[0]));
+                          }
+
+                          try {
+                              fileChooserLauncher.launch(chooser);
+                          } catch (Exception e) {
+                              filePathCallback = null;
+                              cameraPhotoUri = null;
+                              Toast.makeText(MainActivity.this, "Gagal membuka pemilih foto.", Toast.LENGTH_SHORT).show();
+                              return false;
+                          }
+                          return true;
                       }
                   });
 
@@ -406,7 +497,6 @@ jobs:
                           isListeningLocation = false;
                       }
 
-                      // Cek lokasi terakhir hanya jika masih segar (< 60 detik) atau terdeteksi Mock
                       String[] providers = new String[]{LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER};
                       for (String provider : providers) {
                           try {
@@ -466,7 +556,7 @@ jobs:
 
                   @JavascriptInterface
                   public String getAppVersion() {
-                      return "2.0";
+                      return "2.1";
                   }
 
                   @JavascriptInterface
@@ -590,8 +680,8 @@ jobs:
           if ! command -v convert >/dev/null 2>&1; then
             sudo apt-get update && sudo apt-get install -y imagemagick
           fi
-          curl -L -f "https://smanjenggawah.github.io/presensimurid/icon.png" -o /tmp/icon_raw \
-            || curl -L -f "https://lh3.googleusercontent.com/d/13EOEPubFsfxksR6Oc3hVyt5H8k9Sq-fP" -o /tmp/icon_raw \
+          curl -L -f "[https://smanjenggawah.github.io/presensimurid/icon.png](https://smanjenggawah.github.io/presensimurid/icon.png)" -o /tmp/icon_raw \
+            || curl -L -f "[https://lh3.googleusercontent.com/d/13EOEPubFsfxksR6Oc3hVyt5H8k9Sq-fP](https://lh3.googleusercontent.com/d/13EOEPubFsfxksR6Oc3hVyt5H8k9Sq-fP)" -o /tmp/icon_raw \
             || convert -size 192x192 xc:#0d6efd PNG32:/tmp/icon_raw
           convert /tmp/icon_raw -resize 192x192 -background none -gravity center -extent 192x192 PNG32:/tmp/icon.png
           for dir in mipmap-mdpi mipmap-hdpi mipmap-xhdpi mipmap-xxhdpi mipmap-xxxhdpi; do
@@ -628,5 +718,5 @@ jobs:
       - name: Unggah Hasil APK (Siap Unduh)
         uses: actions/upload-artifact@v4
         with:
-          name: Presensi-Murid-SMANJAH-APK
+          name: Presensi-Murid-SMANJAH-APK-v2.1
           path: presensi_android/app/build/outputs/apk/release/app-release.apk
